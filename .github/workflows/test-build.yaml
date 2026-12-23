@@ -10,6 +10,21 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
+      - name: Cache toolchains (NDK + SPIRV-Tools)
+        id: cache-toolchains
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/toolchains/android-ndk-r28c
+            ~/toolchains/spirv-tools
+          key: panvk-toolchains-v1
+
+      - name: Cache APT packages
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives
+          key: panvk-apt-${{ runner.os }}-llvm22-v1
+
       - name: Install host build dependencies (with LLVM 22)
         run: |
           sudo apt-get update
@@ -17,7 +32,7 @@ jobs:
             build-essential cmake ninja-build pkg-config bison flex \
             python3 python3-pip python3-mako python3-yaml python3-packaging \
             libdrm-dev zlib1g-dev libelf-dev libexpat1-dev \
-            spirv-tools libspirv-tools-dev glslang-tools \
+            spirv-tools glslang-tools \
             libx11-dev libxext-dev libxfixes-dev \
             libxcb1-dev libxcb-dri2-0-dev libxcb-dri3-dev libxcb-present-dev \
             libxcb-shm0-dev libxcb-sync-dev libxshmfence-dev \
@@ -34,13 +49,38 @@ jobs:
 
           pip3 install --break-system-packages meson
 
-      - name: Setup Android NDK r28c
+      - name: Setup Android NDK r28c (cached)
         run: |
-          curl -sSL -o ndk.zip https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
-          unzip -q ndk.zip
-          rm ndk.zip
-          echo "ANDROID_NDK_HOME=$PWD/android-ndk-r28c" >> $GITHUB_ENV
-          echo "$PWD/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
+          mkdir -p ~/toolchains
+          if [ ! -d ~/toolchains/android-ndk-r28c ]; then
+            echo "Downloading Android NDK r28c..."
+            curl -sSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+            unzip -q /tmp/ndk.zip -d ~/toolchains
+            rm /tmp/ndk.zip
+          else
+            echo "Using cached Android NDK r28c."
+          fi
+          echo "ANDROID_NDK_HOME=$HOME/toolchains/android-ndk-r28c" >> $GITHUB_ENV
+          echo "$HOME/toolchains/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
+
+      - name: Build & install SPIRV-Tools (cached)
+        run: |
+          if [ ! -d ~/toolchains/spirv-tools/lib ]; then
+            echo "Building SPIRV-Tools from source..."
+            git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Tools.git /tmp/SPIRV-Tools
+            git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git /tmp/SPIRV-Tools/external/spirv-headers
+            cmake -S /tmp/SPIRV-Tools -B /tmp/spirv-build -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_INSTALL_PREFIX=$HOME/toolchains/spirv-tools \
+              -DSPIRV_SKIP_TESTS=ON \
+              -DSPIRV_SKIP_EXECUTABLES=ON
+            cmake --build /tmp/spirv-build --target install
+            rm -rf /tmp/SPIRV-Tools /tmp/spirv-build
+          else
+            echo "Using cached SPIRV-Tools."
+          fi
+          echo "PKG_CONFIG_PATH=$HOME/toolchains/spirv-tools/lib/pkgconfig:$PKG_CONFIG_PATH" >> $GITHUB_ENV
+          echo "CMAKE_PREFIX_PATH=$HOME/toolchains/spirv-tools:$CMAKE_PREFIX_PATH" >> $GITHUB_ENV
 
       - name: Build host mesa_clc
         run: |
