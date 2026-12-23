@@ -85,11 +85,14 @@ jobs:
           echo "PKG_CONFIG_PATH=$HOME/toolchains/spirv-tools/lib/pkgconfig:$PKG_CONFIG_PATH" >> $GITHUB_ENV
           echo "CMAKE_PREFIX_PATH=$HOME/toolchains/spirv-tools:$CMAKE_PREFIX_PATH" >> $GITHUB_ENV
           echo "LD_LIBRARY_PATH=$HOME/toolchains/spirv-tools/lib:$LD_LIBRARY_PATH" >> $GITHUB_ENV
+          echo "LIBRARY_PATH=$HOME/toolchains/spirv-tools/lib:$LIBRARY_PATH" >> $GITHUB_ENV
+          echo "CPLUS_INCLUDE_PATH=$HOME/toolchains/spirv-tools/include:$CPLUS_INCLUDE_PATH" >> $GITHUB_ENV
+          echo "C_INCLUDE_PATH=$HOME/toolchains/spirv-tools/include:$C_INCLUDE_PATH" >> $GITHUB_ENV
 
       - name: Build host mesa_clc
         run: |
           export PATH="/usr/lib/llvm-22/bin:$PATH"
-          meson setup build-host \
+          if ! meson setup build-host \
             -Dbuildtype=release \
             -Dplatforms= \
             -Dgallium-drivers= \
@@ -101,7 +104,11 @@ jobs:
             -Dllvm=enabled \
             -Dshared-llvm=disabled \
             -Dbuild-tests=false \
-            -Dhtml-docs=disabled
+            -Dhtml-docs=disabled; then
+            echo "=== meson-log.txt tail ==="
+            tail -n 60 build-host/meson-logs/meson-log.txt || true
+            exit 1
+          fi
           ninja -C build-host src/util/mesa_clc
 
       - name: Patch android-cross.txt for CI
