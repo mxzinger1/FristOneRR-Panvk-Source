@@ -1,0 +1,106 @@
+name: Build PanVK (kbase)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-panvk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake ninja-build pkg-config bison flex \
+            python3 python3-pip python3-mako python3-yaml python3-packaging \
+            libdrm-dev zlib1g-dev libelf-dev libexpat1-dev \
+            llvm-dev libclang-dev libclang-cpp-dev spirv-tools \
+            glslang-tools libx11-dev libxext-dev libxfixes-dev \
+            libxcb1-dev libxcb-dri2-0-dev libxcb-dri3-dev libxcb-present-dev \
+            libxcb-shm0-dev libxcb-sync-dev libxshmfence-dev \
+            libxrandr-dev libwayland-dev wayland-protocols \
+            libvulkan-dev libclc-18-dev libllvmspirvlib-18-dev \
+            unzip zip curl
+          pip3 install --break-system-packages meson
+
+      - name: Setup Android NDK r28c
+        run: |
+          curl -sSL -o ndk.zip https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+          unzip -q ndk.zip
+          rm ndk.zip
+          echo "ANDROID_NDK_HOME=$PWD/android-ndk-r28c" >> $GITHUB_ENV
+          echo "$PWD/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
+
+      - name: Build host mesa_clc
+        run: |
+          meson setup build-host \
+            -Dbuildtype=release \
+            -Dplatforms= \
+            -Dgallium-drivers= \
+            -Dvulkan-drivers=panfrost \
+            -Dmesa-clc=enabled \
+            -Dinstall-mesa-clc=true \
+            -Dprecomp-compiler=enabled \
+            -Dinstall-precomp-compiler=true \
+            -Dllvm=enabled \
+            -Dshared-llvm=disabled \
+            -Dbuild-tests=false \
+            -Dhtml-docs=disabled
+          ninja -C build-host src/util/mesa_clc
+
+      - name: Patch android-cross.txt for CI
+        run: |
+          cat <<EOF > android-cross.txt
+          [binaries]
+          c = ['aarch64-linux-android35-clang']
+          cpp = ['aarch64-linux-android35-clang++']
+          ar = 'llvm-ar'
+          strip = 'llvm-strip'
+          pkgconfig = 'pkg-config'
+          mesa_clc = '$GITHUB_WORKSPACE/build-host/src/util/mesa_clc'
+
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8-a'
+          endian = 'little'
+
+          [built-in options]
+
+          [properties]
+          platform-sdk-version = '35'
+          EOF
+
+      - name: Build Android PanVK
+        run: |
+          meson setup build-android-final --cross-file android-cross.txt $(cat tools/fristonerr/build-options.txt)
+          ninja -C build-android-final
+
+      - name: Package for Adrenotools
+        run: |
+          mkdir -p out-pkg
+          cp build-android-final/src/panfrost/vulkan/libvulkan_panfrost.so out-pkg/libvulkan_panfrost.so
+          cat <<EOF > out-pkg/meta.json
+          {
+            "schemaVersion": 1,
+            "name": "PanVK kbase",
+            "description": "MXZR's fork of Frist's Panvk",
+            "author": "MXZR",
+            "packageVersion": "1",
+            "vendor": "Mesa",
+            "driverVersion": "Vulkan",
+            "minApi": 35,
+            "libraryName": "libvulkan_panfrost.so"
+          }
+          EOF
+          cd out-pkg && zip -j ../panvk-adrenotools.zip libvulkan_panfrost.so meta.json
+
+      - name: Upload Adrenotools Driver Zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: panvk-adrenotools
+          path: panvk-adrenotools.zip
+          if-no-files-found: error
